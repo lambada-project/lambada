@@ -214,7 +214,7 @@ const grantedResource = (
 
 const bucketVariables = ({ awsS3Bucket, envKeyName, cdn }: BucketResultItem): Record<string, pulumi.Input<string>> => ({
     [envKeyName]: awsS3Bucket.bucket,
-    ...(cdn?.envKeyName && { [cdn.envKeyName]: cdn.distribution.domainName }),
+    ...(cdn?.envKeyName && { [cdn.envKeyName]: cdn.domain }),
 })
 
 /** Bucket actions S3 narrows to a prefix through the `s3:prefix` condition key. */

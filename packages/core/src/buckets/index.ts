@@ -21,6 +21,12 @@ export type BucketCdnDefinition = {
      * `Access-Control-Allow-Origin: *`, whatever request headers the browser sent.
      */
     cors?: boolean
+    /**
+     * A name of yours the distribution answers to, published through `envKeyName` in place of its CloudFront name.
+     * lambada creates its certificate in us-east-1, validated by DNS, and the deploy waits until the
+     * validation record resolves: it prints the record, and the result carries it as `cdn.validationRecords`.
+     */
+    customDomain?: { name: string }
     /** Merged over the distribution lambada writes, and `defaultCacheBehavior` over its default behavior. Its one origin is `bucket`. */
     options?: BucketCdnOptions
 }
@@ -62,8 +68,19 @@ export type BucketResultItem = {
     definition: BucketDefinition | BucketReferenceDefinition
     /** Set on a prefix's item: the start of every key a grant of it reaches. */
     prefix?: string
-    cdn?: { distribution: aws.cloudfront.Distribution, envKeyName?: string }
+    cdn?: BucketCdnResult
 }
+
+export type BucketCdnResult = {
+    distribution: aws.cloudfront.Distribution
+    envKeyName?: string
+    /** The name viewers reach the distribution by: its custom domain, or else its CloudFront name. */
+    domain: pulumi.Output<string>
+    /** With a custom domain, the DNS records that validate its certificate. */
+    validationRecords?: pulumi.Output<DnsRecord[]>
+}
+
+export type DnsRecord = { name: string, type: string, value: string }
 
 export type BucketsResult = { [id: string]: BucketResultItem }
 
@@ -93,10 +110,10 @@ export function createBucket(
     const hardened = definition.hardened !== false
     if (hardened) blockPublicAccess(bucket, awsS3Bucket)
 
-    const distribution = definition.cdn && createDistribution(bucket, awsS3Bucket, definition.cdn, tags)
+    const cdn = definition.cdn && createDistribution(bucket, awsS3Bucket, definition.cdn, tags)
     const statements = [
         ...(hardened ? [denyInsecureTransport] : []),
-        ...(distribution ? [cdnReads(bucket, definition, distribution)] : []),
+        ...(cdn ? [cdnReads(bucket, definition, cdn.distribution)] : []),
     ]
     if (statements.length) writePolicy(bucket, awsS3Bucket, definition, statements)
 
@@ -104,7 +121,7 @@ export function createBucket(
         awsS3Bucket,
         envKeyName: definition.envKeyName,
         definition,
-        ...(distribution && { cdn: { distribution, envKeyName: definition.cdn!.envKeyName } }),
+        ...(cdn && { cdn: { ...cdn, envKeyName: definition.cdn!.envKeyName } }),
     }
 }
 
@@ -198,7 +215,16 @@ const createDistribution = (
         )
     }
 
-    return new aws.cloudfront.Distribution(`${bucket}-cdn`, {
+    const { aliases, viewerCertificate } = definedFields(options)
+    if (cdn.customDomain && (aliases || viewerCertificate)) {
+        throw new Error(
+            `Cannot serve the bucket '${bucket}' on cdn.customDomain: cdn.options sets its own aliases or viewerCertificate, ` +
+            `which the custom domain writes. Leave out one of them.`
+        )
+    }
+    const custom = cdn.customDomain && customDomainCertificate(bucket, cdn.customDomain.name, tags)
+
+    const distribution = new aws.cloudfront.Distribution(`${bucket}-cdn`, {
         enabled: true,
         origins: [{ originId: 'bucket', domainName: awsS3Bucket.bucketRegionalDomainName, originAccessControlId: originAccess.id }],
         defaultCacheBehavior: {
@@ -213,10 +239,38 @@ const createDistribution = (
             ...given,
         },
         restrictions: { geoRestriction: { restrictionType: 'none' } },
-        viewerCertificate: { cloudfrontDefaultCertificate: true },
+        viewerCertificate: custom
+            ? { acmCertificateArn: custom.certificateArn, sslSupportMethod: 'sni-only', minimumProtocolVersion: 'TLSv1.2_2021' }
+            : { cloudfrontDefaultCertificate: true },
+        ...(custom && { aliases: [custom.name] }),
         tags,
         ...options,
     })
+
+    // Read from the distribution, so functions learn the name once the distribution answers on it.
+    return custom
+        ? { distribution, domain: distribution.aliases.apply(aliases => aliases![0]), validationRecords: custom.validationRecords }
+        : { distribution, domain: distribution.domainName }
+}
+
+/**
+ * CloudFront takes certificates from us-east-1 only. The validation waits on the DNS record, so the record is
+ * printed as soon as ACM issues it, while the deploy still runs.
+ */
+const customDomainCertificate = (bucket: string, name: string, tags?: pulumi.Input<{ [key: string]: pulumi.Input<string> }>) => {
+    const usEast1 = new aws.Provider(`${bucket}-cdn-us-east-1`, { profile: aws.config.profile, region: 'us-east-1' })
+    const certificate = new aws.acm.Certificate(`${bucket}-cdn`, { domainName: name, validationMethod: 'DNS', tags }, { provider: usEast1 })
+    const validationRecords = certificate.domainValidationOptions.apply(options => options.map(option => ({
+        name: option.resourceRecordName, type: option.resourceRecordType, value: option.resourceRecordValue,
+    })))
+    validationRecords.apply(records => records.forEach(record => pulumi.log.info(
+        `To validate the certificate of ${name}, add the DNS record ${record.type} ${record.name} -> ${record.value}, ` +
+        `and point ${name} at the distribution. The deploy waits for the record.`,
+        certificate,
+    )))
+    const validation = new aws.acm.CertificateValidation(`${bucket}-cdn`, { certificateArn: certificate.arn }, { provider: usEast1 })
+
+    return { name, certificateArn: validation.certificateArn, validationRecords }
 }
 
 /** A field set to undefined is left out, so it keeps lambada's value instead of erasing it. */

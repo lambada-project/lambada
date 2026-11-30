@@ -57,6 +57,13 @@ photos: {
 - `cdn.envKeyName` publishes the distribution's domain to every function granted the bucket or one of its prefixes, so a function can build the URL of an object it wrote.
 - The distribution only reads: GET and HEAD, HTTPS, with AWS's managed caching policy. `cdn.options` is merged over what lambada writes, for a custom domain or another cache policy, and `cdn.options.defaultCacheBehavior` field by field over lambada's behavior, so it names only what it changes. A field set to `undefined` keeps lambada's value. A behavior with `forwardedValues` takes no cache policy from lambada, as CloudFront accepts only one of them. lambada sets `compress: true`, so a behavior that should not compress says `compress: false`. The one origin's id is `bucket`.
 - `cdn.cors: true` lets a page on any origin read the served objects, as a browser's `fetch` of an image does. lambada adds a response headers policy that answers every GET and HEAD with `Access-Control-Allow-Origin: *` and allows every request header. AWS's managed CORS policies allow no request headers, so CloudFront leaves out the CORS headers when a browser sends a header such as `priority`. A request the browser preflights with OPTIONS isn't answered. `cdn.cors` can't be combined with a `responseHeadersPolicyId` in `cdn.options`.
+- `cdn.customDomain: { name }` serves the distribution on a name of yours, and `cdn.envKeyName` then carries that name. lambada creates the name's certificate in us-east-1, where CloudFront takes certificates from, validated by DNS:
+  1. The deploy creates the certificate and prints the validation record. The result also carries it, as `cdn.validationRecords`.
+  2. Add that record, and a CNAME from the name to the distribution's CloudFront domain, at your DNS provider. With Cloudflare, leave both unproxied.
+  3. The deploy waits until ACM issues the certificate, then sets the name and certificate on the distribution. Functions learn the name only after that.
+  4. If the deploy times out while waiting, deploy again once the record resolves. ACM gives up on a certificate that stays unvalidated for 72 hours. Replace the certificate then.
+  
+  `cdn.customDomain` can't be combined with `aliases` or a `viewerCertificate` in `cdn.options`.
 - The distribution has no `s3:ListBucket`, so a missing object answers 403, not 404.
 - The statement goes in the policy hardening writes. The policy blocks no less: public access stays blocked, because a statement that names one distribution is not public. A bucket with `hardened: false` and a `cdn` gets a policy holding only that statement.
 - A referenced bucket cannot have a `cdn`: its policy belongs to the stack that owns it.

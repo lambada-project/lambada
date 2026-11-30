@@ -17,6 +17,10 @@ pulumi.runtime.setMocks({
         }
         if (args.type === 'aws:cloudfront/originAccessControl:OriginAccessControl') return { id: 'oac-1', state: args.inputs }
         if (args.type === 'aws:cloudfront/responseHeadersPolicy:ResponseHeadersPolicy') return { id: 'rhp-1', state: args.inputs }
+        if (args.type === 'aws:acm/certificate:Certificate') return { id: 'cert-1', state: { ...args.inputs, arn: 'arn:aws:acm:us-east-1:123456789012:certificate/cert-1',
+            domainValidationOptions: [{ domainName: args.inputs.domainName, resourceRecordName: `_x1.${args.inputs.domainName}.`, resourceRecordType: 'CNAME', resourceRecordValue: '_x2.acm-validations.aws.' }] } }
+        if (args.type === 'aws:acm/certificateValidation:CertificateValidation') return { id: 'v-1', state: args.inputs }
+        if (args.type === 'pulumi:providers:aws') return { id: 'provider-1', state: args.inputs }
         // A bucket's id is its name: `args.id` on a `.get`, the `bucket` input on a create.
         const id = args.id || (args.inputs.bucket as string)
 
@@ -420,6 +424,58 @@ describe('a bucket served through its cdn', () => {
         built.length = 0
         const behavior = await behaviorOf(create(photos({ cdn: { cors: true, options: { defaultCacheBehavior: { responseHeadersPolicyId: undefined } } } })))
         expect(behavior.responseHeadersPolicyId).toBe('rhp-1')
+    })
+
+    const distributionOf = async (buckets: BucketsResult) => {
+        await settled(buckets.photos.cdn!.distribution.arn)
+        await drain()
+        return settled(built0('aws:cloudfront/distribution:Distribution')[0].inputs) as Promise<any>
+    }
+
+    test('without a custom domain, answers on its CloudFront name and creates no certificate', async () => {
+        built.length = 0
+        const buckets = create(photos({ cdn: {} }))
+        const distribution = await distributionOf(buckets)
+        expect(distribution.viewerCertificate).toEqual({ cloudfrontDefaultCertificate: true })
+        expect(distribution.aliases).toBeUndefined()
+        expect(await settled(buckets.photos.cdn!.domain)).toBe('d1.cloudfront.net')
+        expect(buckets.photos.cdn!.validationRecords).toBeUndefined()
+        expect(built.filter(r => r.type.startsWith('aws:acm/') || r.type === 'pulumi:providers:aws')).toHaveLength(0)
+    })
+
+    test('with a custom domain, answers on it with a certificate from us-east-1 that waited for its validation', async () => {
+        built.length = 0
+        const buckets = create(photos({ cdn: { cors: true, customDomain: { name: 'assets.example.com' } } }))
+        const distribution = await distributionOf(buckets)
+
+        const [provider] = built0('pulumi:providers:aws')
+        expect(provider.inputs.region).toBe('us-east-1')
+        const [certificate] = built0('aws:acm/certificate:Certificate')
+        expect(certificate.inputs).toMatchObject({ domainName: 'assets.example.com', validationMethod: 'DNS' })
+        expect(built0('aws:acm/certificateValidation:CertificateValidation')[0].inputs.certificateArn).toBe('arn:aws:acm:us-east-1:123456789012:certificate/cert-1')
+
+        expect(distribution.aliases).toEqual(['assets.example.com'])
+        expect(distribution.viewerCertificate).toEqual({
+            acmCertificateArn: 'arn:aws:acm:us-east-1:123456789012:certificate/cert-1', sslSupportMethod: 'sni-only', minimumProtocolVersion: 'TLSv1.2_2021',
+        })
+        expect(distribution.defaultCacheBehavior.responseHeadersPolicyId).toBe('rhp-1')
+        expect(await settled(buckets.photos.cdn!.domain)).toBe('assets.example.com')
+        expect(await settled(buckets.photos.cdn!.validationRecords!)).toEqual([
+            { name: '_x1.assets.example.com.', type: 'CNAME', value: '_x2.acm-validations.aws.' },
+        ])
+    })
+
+    test('publishes the custom domain to a granted function', async () => {
+        const buckets = create(photos({ cdn: { envKeyName: 'PHOTOS_CDN', customDomain: { name: 'assets.example.com' } } }))
+        const [grant] = toLambdaResources({ buckets } as any, { name: 'fn', resources: { bucket: { photos: ['s3:GetObject'] } } })
+        expect(await settled(resourceStatements(grant, 'fn', 'test').envVars as any)).toEqual({ PHOTOS_BUCKET: 'photos-test', PHOTOS_CDN: 'assets.example.com' })
+    })
+
+    test('refuses a custom domain beside aliases or a viewerCertificate of its own', () => {
+        for (const options of [{ aliases: ['other.example.com'] }, { viewerCertificate: { cloudfrontDefaultCertificate: true } }]) {
+            expect(() => create(photos({ cdn: { customDomain: { name: 'assets.example.com' }, options } })))
+                .toThrow("Cannot serve the bucket 'photos-test' on cdn.customDomain")
+        }
     })
 
     test('refuses cors beside a responseHeadersPolicyId of its own', () => {
