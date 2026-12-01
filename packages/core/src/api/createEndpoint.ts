@@ -10,6 +10,7 @@ import { CognitoAuthorizer, LambdaAuthorizer, Method } from '@pulumi/awsx/classi
 import { getNameFromPath } from './utils';
 import { AuthorizerSelection, RouteAuthorization, styleProblems } from '../auth/authorizers';
 import { LambadaFunctionTuning, lambdaOptionsOf } from '../lambdas/declarations';
+import { resolveLambdaOptions } from '../lambdas/options';
 import { createWebhook } from './createWebhook';
 import { createCallback, toWrapperConfig } from './callbackWrapper';
 import { QueueArgs } from '@pulumi/aws/sqs';
@@ -250,7 +251,7 @@ export const createEndpoint = <E, R>(
         policyStatements,
         environmentVariables: envVars,
         resources: grants,
-        options: mergeOptions(options, lambadaContext.api?.lambdaOptions),
+        options: resolveLambdaOptions(lambadaContext, name, options),
         description: `${lambadaContext.projectName} ${method} ${path}`,
         tags: lambadaContext.globalTags,
         logs: lambadaContext.logs,
@@ -277,8 +278,5 @@ const legacyAuthorizers = (
     return enableAuth ? [...(lambadaContext.authorizers ?? [])] : []
 }
 
-export function mergeOptions(lambdaOptions: LambdaOptions | undefined, globalOptions: LambdaOptions | undefined): LambdaOptions {
-    const keys = new Set([...Object.keys(globalOptions ?? {}), ...Object.keys(lambdaOptions ?? {})]) as Set<keyof LambdaOptions>
-    return Object.fromEntries([...keys].map(key => [key, lambdaOptions?.[key] ?? globalOptions?.[key]]))
-}
+export { mergeOptions } from '../lambdas/options'
 

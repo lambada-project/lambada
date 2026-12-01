@@ -93,3 +93,30 @@ describe("a webhook's function options", () => {
         } as any, context)).toThrow('both: sets both options and lambdaOptions')
     })
 })
+
+describe("a webhook's vpc", () => {
+    const main = { subnetIds: ['subnet-main'], securityGroupIds: ['sg-main'] }
+    const inVpcs = { ...context, vpcs: { main }, api: { apiPath: '/api', lambdaOptions: { vpc: 'main' } } }
+    const vpcConfigs = (name: string, lambdaOptions?: object) => {
+        createLambda.mockClear()
+        createEndpointSimpleCompat({
+            name, path: `/${name}`, method: 'POST', callbackDefinition: async () => ({}),
+            webhook: { wrapInQueue: true }, lambdaOptions,
+        } as any, inVpcs)
+        return createLambda.mock.calls.map(([args]: any) => ({ name: args.name, vpc: args.options?.vpc, vpcConfig: args.options?.vpcConfig }))
+    }
+
+    test('is resolved for its queue handler and its ingress alike', () => {
+        expect(vpcConfigs('inMain')).toEqual([
+            { name: 'inMain-handler', vpc: undefined, vpcConfig: main },
+            { name: 'inMain-webhook', vpc: undefined, vpcConfig: main },
+        ])
+    })
+
+    test("is left by both when the endpoint sets vpc: false", () => {
+        expect(vpcConfigs('outside', { vpc: false })).toEqual([
+            { name: 'outside-handler', vpc: undefined, vpcConfig: undefined },
+            { name: 'outside-webhook', vpc: undefined, vpcConfig: undefined },
+        ])
+    })
+})

@@ -9,8 +9,9 @@ import { BucketsResult } from "./buckets";
 import { CustomResult } from "./custom";
 import { ApisResult } from "./apis";
 import type { LogsResult } from "./logs";
-import { FunctionVpcConfig, LambdaOptions } from "./lambdas";
+import { LambdaOptions } from "./lambdas";
 import { BundleSource } from "./lambdas/bundles";
+import type { LambadaVpcsRef } from "./lambdas/options";
 import { Input } from '@pulumi/pulumi'
 import { PoolsResult } from "./auth/pools";
 import type { Authorization } from "./auth/authorizers";
@@ -30,7 +31,6 @@ export type LambadaResources = {
             origins: string[]
             headers: string[]
         }
-        vpcConfig?: Input<FunctionVpcConfig>
         lambdaOptions?: LambdaOptions
     },
     /** What every endpoint runs in a stack still using `auth.lambdaAuthorizers` or `authorizerPools`. */
@@ -58,5 +58,7 @@ export type LambadaResources = {
     secrets?: SecretsResult
     pools?: PoolsResult
     bundles?: BundleSource
+    /** The VPCs of `vpcsRef`, which a function selects by name with `lambdaOptions.vpc`. */
+    vpcs?: LambadaVpcsRef
     globalTags?: Input<{ [key: string]: Input<string> }>
 }

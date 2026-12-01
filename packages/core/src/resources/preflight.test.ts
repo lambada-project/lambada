@@ -112,6 +112,58 @@ describe('preflight', () => {
     })
 })
 
+describe("preflight on a function's vpc", () => {
+    const vpcsRef = { main: { subnetIds: ['subnet-a'], securityGroupIds: ['sg-a'] }, edge: { subnetIds: ['subnet-b'], securityGroupIds: ['sg-b'] } }
+    const checked = (definitions: unknown[], defaults?: object) => () =>
+        preflight({ ...context, vpcs: vpcsRef, api: { apiPath: '/api', lambdaOptions: defaults } }, createDiagnostics(), [definitions])
+
+    test('passes a vpc vpcsRef declares, and vpc: false', () => {
+        expect(checked([
+            { name: 'getPet', resources: {}, lambdaOptions: { vpc: 'main' } },
+            { name: 'sweep', resources: {}, lambdaOptions: { vpc: false } },
+        ], { vpc: 'edge' })).not.toThrow()
+    })
+
+    test('reports a vpc vpcsRef does not declare, with the ones it does', () => {
+        expect(checked([{ name: 'getPet', resources: {}, lambdaOptions: { vpc: 'mian' } }]))
+            .toThrow(/getPet\s+vpc 'mian' — the stack has: main, edge/)
+    })
+
+    test("reads an endpoint's older options too", () => {
+        expect(checked([{ name: 'getPet', path: '/pets', method: 'GET', options: { vpc: 'mian' } }]))
+            .toThrow(/getPet\s+vpc 'mian'/)
+    })
+
+    test("reports the defaults' vpc once, whether or not a function falls back to it", () => {
+        let message = ''
+        try {
+            checked([
+                { name: 'getPet', resources: {}, lambdaOptions: { vpc: 'main' } },
+                { name: 'sweep', resources: {}, lambdaOptions: { vpc: false } },
+            ], { vpc: 'mian' })()
+        } catch (e) {
+            message = (e as Error).message
+        }
+
+        expect(message).toContain('found 1 resource that is granted but absent')
+        expect(message).toMatch(/\(stack default\)\s+vpc 'mian' — the stack has: main, edge/)
+    })
+
+    test('reports vpc beside vpcConfig as invalid, on a function and on the defaults', () => {
+        let message = ''
+        try {
+            checked([{ name: 'getPet', resources: {}, lambdaOptions: { vpc: 'main', vpcConfig: vpcsRef.edge } }],
+                { vpc: 'main', vpcConfig: vpcsRef.edge })()
+        } catch (e) {
+            message = (e as Error).message
+        }
+
+        expect(message).toContain('found 2 invalid declarations')
+        expect(message).toContain('getPet: sets both vpc and vpcConfig in its lambda options, which are one setting. Keep one.')
+        expect(message).toContain('(stack default): sets both vpc and vpcConfig')
+    })
+})
+
 describe('findMissingGrants', () => {
     test('names the kind, the name, and what the stack has', () => {
         expect(findMissingGrants(context, { name: 'getPet', resources: { table: { pet: ['dynamodb:GetItem'] } } })).toEqual([

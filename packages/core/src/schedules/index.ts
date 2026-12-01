@@ -1,6 +1,7 @@
 import * as aws from "@pulumi/aws";
 import { EventRuleEvent, EventRuleEventSubscription } from "@pulumi/aws/cloudwatch";
-import { LambadaResources, mergeOptions } from "..";
+import { LambadaResources } from "..";
+import { resolveLambdaOptions } from "../lambdas/options";
 import { createLambda, LambdaFolder, LambdaHandler } from "../lambdas";
 import { AsyncFailures, asyncInvocationConfig, failureDestination } from "../lambdas/asyncFailures";
 import { bundleOf, isLambdaFolder } from "../lambdas/bundles";
@@ -164,7 +165,7 @@ export const createSchedule = (context: LambadaResources, schedule: LambdaSchedu
         policyStatements: schedule.policyStatements,
         environmentVariables: envVars,
         resources: grants,
-        options: mergeOptions(schedule.lambdaOptions, context.api?.lambdaOptions),
+        options: resolveLambdaOptions(context, schedule.name, schedule.lambdaOptions),
         description: `${schedule.name} in ${environment} on ${expression}`,
         tags: context.globalTags,
         logs: context.logs,
