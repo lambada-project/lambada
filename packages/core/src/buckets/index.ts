@@ -30,7 +30,7 @@ export type BucketCdnDefinition = {
 
 export type BucketCdnCors = {
     /**
-     * As CloudFront matches them: `https://app.example.com`, a leftmost wildcard as in `https://*.example.com`,
+     * As CloudFront matches them: `https://app.example.com`, a leftmost wildcard as in `https://*.example.com`, which matches every subdomain but not `example.com` itself,
      * a port wildcard as in `http://localhost:*`, or `*` for every origin. The scheme and the port are part of the match.
      */
     origins: string[]
