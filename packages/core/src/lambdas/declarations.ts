@@ -2,6 +2,7 @@ import type * as aws from "@pulumi/aws";
 import type { EmbroideryEnvironmentVariables } from "..";
 import type { LambadaGrantsShape, LambadaResourceRequest } from "../resources/grants";
 import type { LambdaFolder, LambdaOptions } from ".";
+import { vpcProblems } from "./options";
 
 /** What every declared function is tuned by, whatever triggers it. */
 export type LambadaFunctionTuning = {
@@ -21,11 +22,16 @@ export type LambadaTriggeredFunction<THandler, TNames extends LambadaGrantsShape
     resources: LambadaResourceRequest<TNames>
 }
 
-/** `options` is an endpoint's older name for `lambdaOptions`; a declaration says it once. */
-export const lambdaOptionsProblems = (name: string, declaration: { options?: unknown, lambdaOptions?: unknown }): string[] =>
-    declaration.options !== undefined && declaration.lambdaOptions !== undefined
+/**
+ * `options` is an endpoint's older name for `lambdaOptions`, and `vpc` and `vpcConfig` are one
+ * setting: a declaration says each once.
+ */
+export const lambdaOptionsProblems = (name: string, declaration: { options?: unknown, lambdaOptions?: unknown }): string[] => [
+    ...declaration.options !== undefined && declaration.lambdaOptions !== undefined
         ? [`${name}: sets both options and lambdaOptions, which are one setting. Keep lambdaOptions.`]
-        : []
+        : [],
+    ...vpcProblems(name, declaration.lambdaOptions ?? declaration.options),
+]
 
 export const lambdaOptionsOf = (name: string, declaration: { options?: LambdaOptions, lambdaOptions?: LambdaOptions }): LambdaOptions | undefined => {
     const problems = lambdaOptionsProblems(name, declaration)

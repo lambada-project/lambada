@@ -78,7 +78,7 @@ A function that grants nothing gets only permission to write logs and the stack'
 
 ## Checked before any function is built
 
-`run()` resolves every name before it builds a single function. A misspelled table, a topic the stack doesn't have or an unknown authorizer fails `pulumi preview`, with every problem listed at once:
+`run()` resolves every name before it builds a single function. A misspelled table, a topic the stack doesn't have, an unknown authorizer or a VPC `vpcsRef` doesn't declare fails `pulumi preview`, with every problem listed at once:
 
 ```text
 Lambada found 2 resources that are granted but absent from the stack:
@@ -113,7 +113,7 @@ Creators are how older stacks reached resources, with `context.databases.orders`
 
 ## Stacks that share resources
 
-Each kind has a `…Ref` twin that takes resources the stack doesn't create: `tablesRef`, `bucketsRef`, `messagesRef`, `queuesRef`, `keysRef`, `secretsRef`, `poolsRef`, `customRef` and `apisRef`. A referenced resource is granted, subscribed to and published exactly like one the stack owns. Only its lifecycle belongs elsewhere.
+Each kind has a `…Ref` twin that takes resources the stack doesn't create: `tablesRef`, `bucketsRef`, `messagesRef`, `queuesRef`, `keysRef`, `secretsRef`, `poolsRef`, `customRef` and `apisRef`. A referenced resource is granted, subscribed to and published exactly like one the stack owns. Only its lifecycle belongs elsewhere. `vpcsRef` names another stack's subnets and security groups the same way, for functions to [run in](functions#vpc) with `lambdaOptions.vpc`.
 
 ```ts
 run('billing', environment, {

@@ -2,7 +2,8 @@ import * as aws from "@pulumi/aws";
 import { createLambda, LambdaFolder, LambdaHandler, LambdaOptions, LambdaResource } from '../lambdas'
 import { MessagingContext, MessagingResultItem } from ".";
 import { TopicEvent, TopicEventSubscription, TopicEventSubscriptionArgs } from "@pulumi/aws/sns";
-import { LambadaResources, mergeOptions } from "..";
+import { LambadaResources } from "..";
+import { resolveLambdaOptions } from "../lambdas/options";
 import { LambadaResourceRequest, LambadaGrantsShape, ResourceRef, resolveEnvironment, resolveGrants, resolveRef } from "../resources/grants";
 import { bundleOf, isLambdaFolder } from "../lambdas/bundles";
 import { AsyncFailures, asyncInvocationConfig, failureDestination } from "../lambdas/asyncFailures";
@@ -102,7 +103,7 @@ export const subscribeToTopic = (
         environmentVariables: envVars,
         resources: grants,
         role: overrideRole,
-        options: mergeOptions(mergeOptions(subscription.lambdaOptions, options), context.api?.lambdaOptions),
+        options: resolveLambdaOptions(context, subscription.name, subscription.lambdaOptions, options),
         description: `Handler for ${topic.definition.name} in ${environment} with subscription ${subscription.name}`,
         tags: context.globalTags,
         logs: context.logs,

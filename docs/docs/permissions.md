@@ -119,7 +119,7 @@ Each function gets its own IAM role, named after the function in kebab case (`ad
 
 - `logs:CreateLogGroup`, `logs:CreateLogStream` and `logs:PutLogEvents`;
 - one statement per grant, merged where actions and conditions match;
-- EC2 network-interface actions when the function sets a `vpcConfig`;
+- EC2 network-interface actions when the function runs in a VPC, by `vpc` or `vpcConfig`;
 - `AWSXRayDaemonWriteAccess`'s actions when it sets `enableXRay`.
 
 **Functions with identical grants share a role.** Two functions with the same actions on the same resources, the same VPC setting and the same X-Ray flag share the role of the first one declared. Action order and case don't matter, but `dynamodb:Get*` and `dynamodb:GetItem` are different grants. A function with its own `policyStatements` always gets its own role.
