@@ -112,6 +112,14 @@ export type LambdaOptions = {
     vpcConfig?: Input<FunctionVpcConfig>
 
     /**
+     * The VPC to run in, by the name `run()` declares it under in `vpcsRef`: a definition is bundled into
+     * the Lambda, so it cannot hold the subnets and security groups themselves. `false` runs outside any
+     * VPC, whatever the defaults say. It is one setting with `vpcConfig`, so the two are not set together,
+     * and a function setting either one overrides the defaults' VPC whole.
+     */
+    vpc?: string | false
+
+    /**
      * Set to false to send the response right away and not wait for the event loop to be empty
      *
      * @deprecated Node 24 removed it and never waits for the event loop; it only takes effect on a

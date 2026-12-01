@@ -21,6 +21,7 @@ import { LambadaLogs } from "./logs";
 import { OpenAPIObjectConfigV31 } from "@asteasolutions/zod-to-openapi/dist/v3.1/openapi-generator";
 import { LambdaOptions } from "./lambdas";
 import { BundleSource } from "./lambdas/bundles";
+import type { LambadaVpcsRef } from "./lambdas/options";
 import { createPools, LambadaPools, LambadaPoolsRef, PoolsResult } from "./auth/pools";
 import { AuthorizerSelection, createAuthorization, LambadaAuthorizers } from "./auth/authorizers";
 import { createDiagnostics } from "./resources/diagnostics";
@@ -37,6 +38,7 @@ export * from './inputs'
 // A pre-built bundle to deploy in place of a serialized closure; see `useBundle` on an endpoint.
 export type { LambdaFolder, LambdaHandler } from './lambdas'
 export type { LambadaFunctionTuning, LambadaTriggeredFunction } from './lambdas/declarations'
+export type { LambadaVpcsRef } from './lambdas/options'
 export { grant } from './lambdas/grant'
 export type { GrantStack } from './lambdas/grant'
 export * from './lambdas/bundles'
@@ -145,6 +147,11 @@ export type LambadaRunArguments = {
     pools?: LambadaPools,
     /** Referenced cognito pools, does not create anything */
     poolsRef?: LambadaPoolsRef | PoolsResult
+    /**
+     * VPCs by the name a function selects one with, `lambdaOptions: { vpc: 'main' }`: usually the
+     * subnets and security groups another stack exports. Does not create anything.
+     */
+    vpcsRef?: LambadaVpcsRef
     secrets?: EmbroiderySecrets
     /** Referenced secrets, does not create anything */
     secretsRef?: SecretsResult | EmbroiderySecrets
@@ -306,7 +313,8 @@ export const run = (projectName: string, environment: string, args: LambadaRunAr
         secrets: secrets,
         pools: pools,
         globalTags: globalTags,
-        bundles: args.bundles
+        bundles: args.bundles,
+        vpcs: args.vpcsRef,
     }
 
     requireDistinctVariables(lambadaContext.environmentVariables, lambadaContext.globalEnvironmentVariables)

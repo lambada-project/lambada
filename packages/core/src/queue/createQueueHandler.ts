@@ -1,7 +1,8 @@
 import * as aws from "@pulumi/aws";
 import * as pulumi from "@pulumi/pulumi";
 import { QueueResultItem } from "."
-import { LambadaResources, mergeOptions } from ".."
+import { LambadaResources } from ".."
+import { resolveLambdaOptions } from "../lambdas/options"
 import { createLambda, LambdaFolder, LambdaHandler, LambdaResource } from '../lambdas'
 
 import { QueueEvent, QueueEventSubscription, QueueEventSubscriptionArgs } from "@pulumi/aws/sqs";
@@ -109,7 +110,7 @@ export const createQueueHandler = (
         policyStatements: queueHandler.policyStatements,
         environmentVariables: envVars,
         resources: grants,
-        options: mergeOptions(queueHandler.lambdaOptions, context.api?.lambdaOptions),
+        options: resolveLambdaOptions(context, queueHandler.name, queueHandler.lambdaOptions),
         logs: context.logs,
     })
 

@@ -37,6 +37,7 @@ const result = run(projectName: string, environment: string, args: LambadaRunArg
 | `poolsRef` | Pools of another stack | [User pools](../user-pools#pools-of-another-stack) |
 | `customRef` | Resources of a kind lambada doesn't have | [Custom resources](../custom-resources) |
 | `apisRef` | Signed APIs of other stacks | [Signed APIs](../signed-apis) |
+| `vpcsRef` | VPCs by name, `{ main: { subnetIds, securityGroupIds } }`, for `lambdaOptions.vpc` | [Function options](../functions#vpc) |
 | `environmentVariables` | The pool functions pick variables from with `resources.envVar` | [Permissions](../permissions#environment-variables) |
 | `globalEnvironmentVariables` | Variables every function receives | [Permissions](../permissions#environment-variables) |
 
@@ -59,7 +60,7 @@ Every function declaration shares these fields:
 | `name` | Names the function, its role and its log group. |
 | `resources` | What it is granted: `{ table: { key: [actions] }, …, envVar: [names] }`. |
 | `environmentVariables` | Its own variables, which win over everything else. |
-| `lambdaOptions` | `memorySize`, `timeout`, `runtime`, `architecture`, `vpcConfig`, `layers`, `reservedConcurrentExecutions`, `enableXRay`, `logRetention`. |
+| `lambdaOptions` | `memorySize`, `timeout`, `runtime`, `architecture`, `vpc`, `vpcConfig`, `layers`, `reservedConcurrentExecutions`, `enableXRay`, `logRetention`. |
 
 ## API
 

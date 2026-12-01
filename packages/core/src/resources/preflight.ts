@@ -3,6 +3,7 @@ import { LambadaResources } from "../context";
 import { LambadaDiagnostics, MissingResource } from "./diagnostics";
 import { EndpointAuthorizers, styleProblems } from "../auth/authorizers";
 import { lambdaOptionsProblems } from "../lambdas/declarations";
+import { missingVpc, STACK_DEFAULT, vpcProblems } from "../lambdas/options";
 import { findCustomGrantProblems, findMissingGrants, isLambadaGrants, LambadaResourceRequest, ResourceKind, resourceLookups } from "./grants";
 
 /**
@@ -67,6 +68,9 @@ export const preflight = (
 ): void => {
     // Checked once on its own, since an endpoint may never fall back to it.
     context.authorization?.select('(stack default)', undefined).missing.forEach(diagnostics.missingResource)
+    // So are the defaults' options, which a function setting its own VPC never reaches.
+    missingVpc(context, STACK_DEFAULT, context.api?.lambdaOptions).forEach(diagnostics.missingResource)
+    vpcProblems(STACK_DEFAULT, context.api?.lambdaOptions).forEach(diagnostics.invalid)
 
     for (const group of definitions) {
         for (const definition of group ?? []) {
@@ -80,6 +84,7 @@ export const preflight = (
 
             styleProblems(context.authorization, name, { ...definition.auth, enableAuth: definition.enableAuth }).forEach(diagnostics.invalid)
             lambdaOptionsProblems(name, definition).forEach(diagnostics.invalid)
+            missingVpc(context, name, definition.lambdaOptions ?? definition.options).forEach(diagnostics.missingResource)
 
             // One that falls back to the default was checked with it.
             if (context.authorization && definition.auth?.authorizer !== undefined) {

@@ -1,6 +1,7 @@
 import { LambadaResources } from "..";
 import { Request, Response } from '@pulumi/awsx/classic/apigateway/api'
-import { createEndpoint, EmbroideryEventHandlerRoute, EmbroideryRequest, LambadaEndpointArgs, mergeOptions } from "./createEndpoint";
+import { createEndpoint, EmbroideryEventHandlerRoute, EmbroideryRequest, LambadaEndpointArgs } from "./createEndpoint";
+import { resolveLambdaOptions } from "../lambdas/options";
 import * as aws from '@pulumi/aws'
 import * as pulumi from '@pulumi/pulumi'
 import { createLambda, LambdaOptions, LambdaResource } from "../lambdas";
@@ -120,7 +121,7 @@ export function createWebhook(
         definition: handlerCallback,
         environmentVariables: handlerEnvVars,
         resources: handlerResources,
-        options: mergeOptions(endpointOptions, context.api?.lambdaOptions),
+        options: resolveLambdaOptions(context, endpointParams.name + '-handler', endpointOptions),
         logs: context.logs,
     })
 
