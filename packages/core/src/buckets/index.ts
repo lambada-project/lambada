@@ -16,11 +16,8 @@ export type BucketCdnDefinition = {
     prefixes?: string[]
     /** Published to every function granted the bucket or one of its prefixes, carrying the distribution's domain. */
     envKeyName?: string
-    /**
-     * Lets a page on any origin read the served objects: every GET and HEAD is answered with
-     * `Access-Control-Allow-Origin: *`, whatever request headers the browser sent.
-     */
-    cors?: boolean
+    /** Lets pages on these origins read the served objects with GET and HEAD, whatever request headers the browser sent. */
+    cors?: BucketCdnCors
     /**
      * A name of yours the distribution answers to, published through `envKeyName` in place of its CloudFront name.
      * lambada creates its certificate in us-east-1, validated by DNS, and the deploy waits until the
@@ -29,6 +26,14 @@ export type BucketCdnDefinition = {
     customDomain?: { name: string }
     /** Merged over the distribution lambada writes, and `defaultCacheBehavior` over its default behavior. Its one origin is `bucket`. */
     options?: BucketCdnOptions
+}
+
+export type BucketCdnCors = {
+    /**
+     * As CloudFront matches them: `https://app.example.com`, a leftmost wildcard as in `https://*.example.com`,
+     * a port wildcard as in `http://localhost:*`, or `*` for every origin. The scheme and the port are part of the match.
+     */
+    origins: string[]
 }
 
 export type BucketCdnOptions = Omit<Partial<aws.cloudfront.DistributionArgs>, 'defaultCacheBehavior'> & {
@@ -206,8 +211,11 @@ const createDistribution = (
         signingProtocol: 'sigv4',
     })
 
-    const { defaultCacheBehavior, ...options } = cdn.options ?? {}
+    const { defaultCacheBehavior, ...options } = definedFields(cdn.options ?? {})
     const given = definedFields(defaultCacheBehavior ?? {})
+    if (cdn.cors?.origins.length === 0) {
+        throw new Error(`Cannot serve the bucket '${bucket}' with cdn.cors: cors.origins is empty. Name the origins, or leave out cors.`)
+    }
     if (cdn.cors && 'responseHeadersPolicyId' in given) {
         throw new Error(
             `Cannot serve the bucket '${bucket}' with cdn.cors: cdn.options.defaultCacheBehavior sets its own responseHeadersPolicyId, ` +
@@ -215,8 +223,7 @@ const createDistribution = (
         )
     }
 
-    const { aliases, viewerCertificate } = definedFields(options)
-    if (cdn.customDomain && (aliases || viewerCertificate)) {
+    if (cdn.customDomain && ('aliases' in options || 'viewerCertificate' in options)) {
         throw new Error(
             `Cannot serve the bucket '${bucket}' on cdn.customDomain: cdn.options sets its own aliases or viewerCertificate, ` +
             `which the custom domain writes. Leave out one of them.`
@@ -235,7 +242,7 @@ const createDistribution = (
             // A behavior keys its cache by a cache policy or by forwardedValues, never both.
             ...(!('forwardedValues' in given) && { cachePolicyId: CACHING_OPTIMIZED }),
             compress: true,
-            ...(cdn.cors && { responseHeadersPolicyId: corsPolicy(bucket).id }),
+            ...(cdn.cors && { responseHeadersPolicyId: corsPolicy(bucket, cdn.cors).id }),
             ...given,
         },
         restrictions: { geoRestriction: { restrictionType: 'none' } },
@@ -254,21 +261,21 @@ const createDistribution = (
 }
 
 /**
- * CloudFront takes certificates from us-east-1 only. The validation waits on the DNS record, so the record is
- * printed as soon as ACM issues it, while the deploy still runs.
+ * CloudFront takes certificates from us-east-1 only. A resource's own region keeps the stack's provider, so its
+ * identity too. The validation waits on the DNS record, so the record is printed as soon as ACM issues it.
  */
 const customDomainCertificate = (bucket: string, name: string, tags?: pulumi.Input<{ [key: string]: pulumi.Input<string> }>) => {
-    const usEast1 = new aws.Provider(`${bucket}-cdn-us-east-1`, { profile: aws.config.profile, region: 'us-east-1' })
-    const certificate = new aws.acm.Certificate(`${bucket}-cdn`, { domainName: name, validationMethod: 'DNS', tags }, { provider: usEast1 })
+    const region = 'us-east-1'
+    const certificate = new aws.acm.Certificate(`${bucket}-cdn`, { domainName: name, validationMethod: 'DNS', region, tags })
     const validationRecords = certificate.domainValidationOptions.apply(options => options.map(option => ({
         name: option.resourceRecordName, type: option.resourceRecordType, value: option.resourceRecordValue,
     })))
     validationRecords.apply(records => records.forEach(record => pulumi.log.info(
-        `To validate the certificate of ${name}, add the DNS record ${record.type} ${record.name} -> ${record.value}, ` +
-        `and point ${name} at the distribution. The deploy waits for the record.`,
+        `To validate the certificate of ${name}, add the DNS record ${record.type} ${record.name} -> ${record.value}. ` +
+        `The deploy waits for it. Then point ${name} at the distribution's CloudFront domain: a new distribution has one once this deploy finishes.`,
         certificate,
     )))
-    const validation = new aws.acm.CertificateValidation(`${bucket}-cdn`, { certificateArn: certificate.arn }, { provider: usEast1 })
+    const validation = new aws.acm.CertificateValidation(`${bucket}-cdn`, { certificateArn: certificate.arn, region })
 
     return { name, certificateArn: validation.certificateArn, validationRecords }
 }
@@ -282,11 +289,11 @@ const definedFields = <T extends object>(fields: T): Partial<T> =>
  * header to a request carrying a header such as `priority` or `Cache-Control`, which browsers send.
  * A custom header can't carry it instead: CloudFront refuses a CORS header name there.
  */
-const corsPolicy = (bucket: string) =>
+const corsPolicy = (bucket: string, cors: BucketCdnCors) =>
     new aws.cloudfront.ResponseHeadersPolicy(`${bucket}-cdn-cors`, {
         name: `${bucket}-cdn-cors`,
         corsConfig: {
-            accessControlAllowOrigins: { items: ['*'] },
+            accessControlAllowOrigins: { items: cors.origins },
             accessControlAllowHeaders: { items: ['*'] },
             accessControlAllowMethods: { items: ['GET', 'HEAD'] },
             accessControlAllowCredentials: false,

@@ -20,7 +20,6 @@ pulumi.runtime.setMocks({
         if (args.type === 'aws:acm/certificate:Certificate') return { id: 'cert-1', state: { ...args.inputs, arn: 'arn:aws:acm:us-east-1:123456789012:certificate/cert-1',
             domainValidationOptions: [{ domainName: args.inputs.domainName, resourceRecordName: `_x1.${args.inputs.domainName}.`, resourceRecordType: 'CNAME', resourceRecordValue: '_x2.acm-validations.aws.' }] } }
         if (args.type === 'aws:acm/certificateValidation:CertificateValidation') return { id: 'v-1', state: args.inputs }
-        if (args.type === 'pulumi:providers:aws') return { id: 'provider-1', state: args.inputs }
         // A bucket's id is its name: `args.id` on a `.get`, the `bucket` input on a create.
         const id = args.id || (args.inputs.bucket as string)
 
@@ -360,15 +359,15 @@ describe('a bucket served through its cdn', () => {
         expect(built0('aws:cloudfront/responseHeadersPolicy:ResponseHeadersPolicy')).toHaveLength(0)
     })
 
-    test('with cors, lets a page on any origin read, whatever headers its browser sends', async () => {
+    test('with cors, lets pages on the named origins read, whatever headers their browser sends', async () => {
         built.length = 0
-        expect(await behaviorOf(create(photos({ cdn: { cors: true } })))).toEqual({ ...lambadaBehavior, responseHeadersPolicyId: 'rhp-1' })
+        expect(await behaviorOf(create(photos({ cdn: { cors: { origins: ['https://*.example.com'] } } })))).toEqual({ ...lambadaBehavior, responseHeadersPolicyId: 'rhp-1' })
 
         const [policy] = built0('aws:cloudfront/responseHeadersPolicy:ResponseHeadersPolicy')
         expect(policy.inputs).toEqual({
             name: 'photos-test-cdn-cors',
             corsConfig: {
-                accessControlAllowOrigins: { items: ['*'] },
+                accessControlAllowOrigins: { items: ['https://*.example.com'] },
                 accessControlAllowHeaders: { items: ['*'] },
                 accessControlAllowMethods: { items: ['GET', 'HEAD'] },
                 accessControlAllowCredentials: false,
@@ -397,7 +396,7 @@ describe('a bucket served through its cdn', () => {
     test('with cors, the same merge carries the cors policy', async () => {
         for (const fields of subsets(Object.keys(lambadaBehavior))) {
             built.length = 0
-            const behavior = await behaviorOf(create(photos({ cdn: { cors: true, options: { defaultCacheBehavior: given(fields) } } })))
+            const behavior = await behaviorOf(create(photos({ cdn: { cors: { origins: ['https://*.example.com'] }, options: { defaultCacheBehavior: given(fields) } } })))
             expect(behavior).toEqual({ ...lambadaBehavior, responseHeadersPolicyId: 'rhp-1', ...given(fields) })
         }
     })
@@ -419,10 +418,10 @@ describe('a bucket served through its cdn', () => {
     })
 
     test('with cors, an empty responseHeadersPolicyId is refused, and an undefined one keeps the cors policy', async () => {
-        expect(() => create(photos({ cdn: { cors: true, options: { defaultCacheBehavior: { responseHeadersPolicyId: '' } } } })))
+        expect(() => create(photos({ cdn: { cors: { origins: ['https://*.example.com'] }, options: { defaultCacheBehavior: { responseHeadersPolicyId: '' } } } })))
             .toThrow("Cannot serve the bucket 'photos-test' with cdn.cors")
         built.length = 0
-        const behavior = await behaviorOf(create(photos({ cdn: { cors: true, options: { defaultCacheBehavior: { responseHeadersPolicyId: undefined } } } })))
+        const behavior = await behaviorOf(create(photos({ cdn: { cors: { origins: ['https://*.example.com'] }, options: { defaultCacheBehavior: { responseHeadersPolicyId: undefined } } } })))
         expect(behavior.responseHeadersPolicyId).toBe('rhp-1')
     })
 
@@ -445,14 +444,14 @@ describe('a bucket served through its cdn', () => {
 
     test('with a custom domain, answers on it with a certificate from us-east-1 that waited for its validation', async () => {
         built.length = 0
-        const buckets = create(photos({ cdn: { cors: true, customDomain: { name: 'assets.example.com' } } }))
+        const buckets = create(photos({ cdn: { cors: { origins: ['https://*.example.com'] }, customDomain: { name: 'assets.example.com' } } }))
         const distribution = await distributionOf(buckets)
 
-        const [provider] = built0('pulumi:providers:aws')
-        expect(provider.inputs.region).toBe('us-east-1')
+        expect(built0('pulumi:providers:aws')).toHaveLength(0)
         const [certificate] = built0('aws:acm/certificate:Certificate')
-        expect(certificate.inputs).toMatchObject({ domainName: 'assets.example.com', validationMethod: 'DNS' })
-        expect(built0('aws:acm/certificateValidation:CertificateValidation')[0].inputs.certificateArn).toBe('arn:aws:acm:us-east-1:123456789012:certificate/cert-1')
+        expect(certificate.inputs).toMatchObject({ domainName: 'assets.example.com', validationMethod: 'DNS', region: 'us-east-1' })
+        expect(built0('aws:acm/certificateValidation:CertificateValidation')[0].inputs)
+            .toEqual({ certificateArn: 'arn:aws:acm:us-east-1:123456789012:certificate/cert-1', region: 'us-east-1' })
 
         expect(distribution.aliases).toEqual(['assets.example.com'])
         expect(distribution.viewerCertificate).toEqual({
@@ -471,6 +470,17 @@ describe('a bucket served through its cdn', () => {
         expect(await settled(resourceStatements(grant, 'fn', 'test').envVars as any)).toEqual({ PHOTOS_BUCKET: 'photos-test', PHOTOS_CDN: 'assets.example.com' })
     })
 
+    test('an option given as undefined keeps the custom domain\'s alias and certificate', async () => {
+        built.length = 0
+        const distribution = await distributionOf(create(photos({ cdn: { customDomain: { name: 'assets.example.com' }, options: { aliases: undefined, viewerCertificate: undefined } } })))
+        expect(distribution.aliases).toEqual(['assets.example.com'])
+        expect(distribution.viewerCertificate.acmCertificateArn).toBe('arn:aws:acm:us-east-1:123456789012:certificate/cert-1')
+    })
+
+    test('refuses cors with no origins', () => {
+        expect(() => create(photos({ cdn: { cors: { origins: [] } } }))).toThrow('cors.origins is empty')
+    })
+
     test('refuses a custom domain beside aliases or a viewerCertificate of its own', () => {
         for (const options of [{ aliases: ['other.example.com'] }, { viewerCertificate: { cloudfrontDefaultCertificate: true } }]) {
             expect(() => create(photos({ cdn: { customDomain: { name: 'assets.example.com' }, options } })))
@@ -479,7 +489,7 @@ describe('a bucket served through its cdn', () => {
     })
 
     test('refuses cors beside a responseHeadersPolicyId of its own', () => {
-        expect(() => create(photos({ cdn: { cors: true, options: { defaultCacheBehavior: { responseHeadersPolicyId: 'mine' } } } })))
+        expect(() => create(photos({ cdn: { cors: { origins: ['https://*.example.com'] }, options: { defaultCacheBehavior: { responseHeadersPolicyId: 'mine' } } } })))
             .toThrow("Cannot serve the bucket 'photos-test' with cdn.cors")
     })
 })
