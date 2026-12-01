@@ -6,11 +6,20 @@ import type { MissingResource } from '../resources/diagnostics'
 /** The VPCs a function may run in by name, as `lambdaOptions.vpc` selects them. */
 export type LambadaVpcsRef = Record<string, Input<FunctionVpcConfig>>
 
-/** Each option the function sets, and the stack's where it sets none. */
+/** Each option the function sets, and the stack's where it sets none; the VPC whole, as `layerOptions` takes it. */
 export function mergeOptions(lambdaOptions: LambdaOptions | undefined, globalOptions: LambdaOptions | undefined): LambdaOptions {
+    return layerOptions(lambdaOptions, globalOptions)
+}
+
+/** Each option the function sets, and the stack's where it sets none, key by key. */
+const mergeKeys = (lambdaOptions: LambdaOptions | undefined, globalOptions: LambdaOptions | undefined): LambdaOptions => {
     const keys = new Set([...Object.keys(globalOptions ?? {}), ...Object.keys(lambdaOptions ?? {})]) as Set<keyof LambdaOptions>
     return Object.fromEntries([...keys].map(key => [key, lambdaOptions?.[key] ?? globalOptions?.[key]]))
 }
+
+/** The VPC `vpcs` declares under this name, never one an object inherits, such as `constructor`. */
+const vpcNamed = (vpcs: LambadaVpcsRef | undefined, name: string): Input<FunctionVpcConfig> | undefined =>
+    vpcs !== undefined && Object.prototype.hasOwnProperty.call(vpcs, name) ? vpcs[name] : undefined
 
 const isOptions = (options: unknown): options is { vpc?: unknown, vpcConfig?: unknown } =>
     typeof options === 'object' && options !== null
@@ -26,12 +35,12 @@ const decidesVpc = (options: LambdaOptions | undefined): options is LambdaOption
     options?.vpc !== undefined || options?.vpcConfig !== undefined
 
 /**
- * Merges each option as `mergeOptions` does, most specific first, except the VPC: it is taken whole
+ * Merges each option key by key, most specific first, except the VPC: it is taken whole
  * from the first options that set `vpc` or `vpcConfig`, so a function naming a VPC is not handed
  * the subnets of a default it overrides, and `vpc: false` leaves it out of one.
  */
 export const layerOptions = (...layers: (LambdaOptions | undefined)[]): LambdaOptions => {
-    const { vpc: _vpc, vpcConfig: _vpcConfig, ...merged } = layers.reduceRight<LambdaOptions>((defaults, layer) => mergeOptions(layer, defaults), {})
+    const { vpc: _vpc, vpcConfig: _vpcConfig, ...merged } = layers.reduceRight<LambdaOptions>((defaults, layer) => mergeKeys(layer, defaults), {})
     const deciding = layers.find(decidesVpc)
 
     return {
@@ -66,7 +75,7 @@ export const resolveLambdaOptions = (
     const { vpc, ...options } = layerOptions(...own, context.api?.lambdaOptions)
     if (vpc === undefined || vpc === false) return options
 
-    const vpcConfig = context.vpcs?.[vpc]
+    const vpcConfig = vpcNamed(context.vpcs, vpc)
     if (vpcConfig === undefined) {
         const available = Object.keys(context.vpcs ?? {})
         throw new Error(
@@ -85,7 +94,7 @@ export const missingVpc = (
     options: unknown
 ): MissingResource[] => {
     const name = isOptions(options) ? options.vpc : undefined
-    if (typeof name !== 'string' || context.vpcs?.[name] !== undefined) return []
+    if (typeof name !== 'string' || vpcNamed(context.vpcs, name) !== undefined) return []
 
     return [{ functionName, kind: 'vpc', name, available: Object.keys(context.vpcs ?? {}) }]
 }

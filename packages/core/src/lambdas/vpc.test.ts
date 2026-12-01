@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, test } from 'bun:test'
 import * as pulumi from '@pulumi/pulumi'
 import { LambadaRunArguments, run } from '..'
-import { layerOptions, resolveLambdaOptions } from './options'
+import { layerOptions, mergeOptions, missingVpc, resolveLambdaOptions } from './options'
 import type { LambdaOptions } from '.'
 
 const built: { name: string, type: string, inputs: any }[] = []
@@ -55,11 +55,24 @@ describe("a function's vpc", () => {
             .toEqual({ memorySize: 1024, timeout: 30 })
     })
 
+    test("merged by mergeOptions, overrides the defaults' vpcConfig whole", () => {
+        expect(mergeOptions({ vpc: false }, { vpcConfig: own, timeout: 30 })).toEqual({ vpc: false, timeout: 30 })
+        expect(mergeOptions({ vpc: 'main' }, { vpcConfig: own })).toEqual({ vpc: 'main' })
+        expect(() => resolveLambdaOptions({ vpcs: vpcsRef }, 'getPet', mergeOptions({ vpc: false }, { vpcConfig: own }))).not.toThrow()
+    })
+
     test('is refused when vpcsRef does not declare it, naming the function, the vpc and what is declared', () => {
         expect(() => resolve(undefined, { vpc: 'mian' }))
             .toThrow("getPet: runs in vpc 'mian', which vpcsRef does not declare. The stack has: main, edge.")
         expect(() => resolveLambdaOptions({}, 'getPet', { vpc: 'main' }))
             .toThrow("getPet: runs in vpc 'main', which vpcsRef does not declare. The stack has: none.")
+    })
+
+    test.each(['constructor', '__proto__'])('is refused as %p, which vpcsRef only inherits', name => {
+        expect(missingVpc({ vpcs: vpcsRef }, 'getPet', { vpc: name }))
+            .toEqual([{ functionName: 'getPet', kind: 'vpc', name, available: ['main', 'edge'] }])
+        expect(() => resolve(undefined, { vpc: name }))
+            .toThrow(`getPet: runs in vpc '${name}', which vpcsRef does not declare. The stack has: main, edge.`)
     })
 
     test("is not refused for a defaults' name the function overrides", () => {
