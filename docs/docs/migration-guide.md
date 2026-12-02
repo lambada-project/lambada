@@ -56,6 +56,27 @@ An endpoint's `options` is now `lambdaOptions`, the name every other function ki
 
 A table without an `encryptionKeyName` is encrypted with the key declared as `keys.dynamodb`, if there is one, and the deploy logs a warning. Set `encryptionKeyName: 'dynamodb'` on those tables to keep their encryption once the fallback is removed.
 
+## Index keys move to `keySchemas` (1.31)
+`@lambada/core` 1.31 hands every table index to the AWS provider with `keySchemas`, which replaces the deprecated `hashKey` and `rangeKey`. A table deployed with an earlier provider may record the index in its state with `hashKey` and `rangeKey` only. The provider then reads the index as a different one, and **deletes and recreates it**: queries on it fail until DynamoDB has backfilled it again.
+
+Before a stack's first deploy with 1.31 or later, refresh it once **with the program**:
+
+```bash
+pulumi refresh --run-program --stack <stack>
+pulumi stack export --stack <stack> | npx lambada-check-index-key-schemas
+pulumi preview --diff --stack <stack>   # the tables show no change to globalSecondaryIndexes
+```
+
+Running the program loads the provider version the program depends on, and that provider records each index's `keySchemas` next to its `hashKey` and `rangeKey`. A plain `pulumi refresh` runs the provider version the state was written with, which may record nothing new. After the refresh:
+- 1.31 deploys the indexes unchanged;
+- a deploy with an earlier version, which states `hashKey` and `rangeKey`, also deploys them unchanged.
+
+`lambada-check-index-key-schemas` reads the export and exits non-zero, naming each table and index, while any index still records `hashKey` without `keySchemas`. Run it in CI before `pulumi up` to catch a stack that missed the refresh.
+
+A refresh also takes into the state any change made to the stack's resources outside Pulumi, as every refresh does. Read its summary.
+
+**Check the preview before deploying.** A table index showing `- hashKey` or `- rangeKey` will be recreated. The exception is a deploy that also adds or removes indexes: its preview redraws the untouched indexes with the same lines.
+
 ## From Attire to Lambada (March 2021)
 
 The breaking changes were kept to a minimum. Rename `@attire` to `@lambada`, then:
