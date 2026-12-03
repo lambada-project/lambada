@@ -16,8 +16,28 @@ export type BucketCdnDefinition = {
     prefixes?: string[]
     /** Published to every function granted the bucket or one of its prefixes, carrying the distribution's domain. */
     envKeyName?: string
-    /** Merged over the distribution lambada writes. Its one origin is `bucket`. */
-    options?: Partial<aws.cloudfront.DistributionArgs>
+    /** Lets pages on these origins read the served objects with GET and HEAD, whatever request headers the browser sent. */
+    cors?: BucketCdnCors
+    /**
+     * A name of yours the distribution answers to, published through `envKeyName` in place of its CloudFront name.
+     * lambada creates its certificate in us-east-1, validated by DNS, and the deploy waits until the
+     * validation record resolves: it prints the record, and the result carries it as `cdn.validationRecords`.
+     */
+    customDomain?: { name: string }
+    /** Merged over the distribution lambada writes, and `defaultCacheBehavior` over its default behavior. Its one origin is `bucket`. */
+    options?: BucketCdnOptions
+}
+
+export type BucketCdnCors = {
+    /**
+     * As CloudFront matches them: `https://app.example.com`, a leftmost wildcard as in `https://*.example.com`, which matches every subdomain but not `example.com` itself,
+     * a port wildcard as in `http://localhost:*`, or `*` for every origin. The scheme and the port are part of the match.
+     */
+    origins: string[]
+}
+
+export type BucketCdnOptions = Omit<Partial<aws.cloudfront.DistributionArgs>, 'defaultCacheBehavior'> & {
+    defaultCacheBehavior?: Partial<aws.types.input.cloudfront.DistributionDefaultCacheBehavior>
 }
 
 /** An S3 name is global to every AWS account and the convention adds only the environment. */
@@ -53,8 +73,19 @@ export type BucketResultItem = {
     definition: BucketDefinition | BucketReferenceDefinition
     /** Set on a prefix's item: the start of every key a grant of it reaches. */
     prefix?: string
-    cdn?: { distribution: aws.cloudfront.Distribution, envKeyName?: string }
+    cdn?: BucketCdnResult
 }
+
+export type BucketCdnResult = {
+    distribution: aws.cloudfront.Distribution
+    envKeyName?: string
+    /** The name viewers reach the distribution by: its custom domain, or else its CloudFront name. */
+    domain: pulumi.Output<string>
+    /** With a custom domain, the DNS records that validate its certificate. */
+    validationRecords?: pulumi.Output<DnsRecord[]>
+}
+
+export type DnsRecord = { name: string, type: string, value: string }
 
 export type BucketsResult = { [id: string]: BucketResultItem }
 
@@ -84,10 +115,10 @@ export function createBucket(
     const hardened = definition.hardened !== false
     if (hardened) blockPublicAccess(bucket, awsS3Bucket)
 
-    const distribution = definition.cdn && createDistribution(bucket, awsS3Bucket, definition.cdn, tags)
+    const cdn = definition.cdn && createDistribution(bucket, awsS3Bucket, definition.cdn, tags)
     const statements = [
         ...(hardened ? [denyInsecureTransport] : []),
-        ...(distribution ? [cdnReads(bucket, definition, distribution)] : []),
+        ...(cdn ? [cdnReads(bucket, definition, cdn.distribution)] : []),
     ]
     if (statements.length) writePolicy(bucket, awsS3Bucket, definition, statements)
 
@@ -95,7 +126,7 @@ export function createBucket(
         awsS3Bucket,
         envKeyName: definition.envKeyName,
         definition,
-        ...(distribution && { cdn: { distribution, envKeyName: definition.cdn!.envKeyName } }),
+        ...(cdn && { cdn: { ...cdn, envKeyName: definition.cdn!.envKeyName } }),
     }
 }
 
@@ -180,7 +211,27 @@ const createDistribution = (
         signingProtocol: 'sigv4',
     })
 
-    return new aws.cloudfront.Distribution(`${bucket}-cdn`, {
+    const { defaultCacheBehavior, ...options } = definedFields(cdn.options ?? {})
+    const given = definedFields(defaultCacheBehavior ?? {})
+    if (cdn.cors?.origins.length === 0) {
+        throw new Error(`Cannot serve the bucket '${bucket}' with cdn.cors: cors.origins is empty. Name the origins, or leave out cors.`)
+    }
+    if (cdn.cors && 'responseHeadersPolicyId' in given) {
+        throw new Error(
+            `Cannot serve the bucket '${bucket}' with cdn.cors: cdn.options.defaultCacheBehavior sets its own responseHeadersPolicyId, ` +
+            `which the cors policy would replace. Leave out one of them.`
+        )
+    }
+
+    if (cdn.customDomain && ('aliases' in options || 'viewerCertificate' in options)) {
+        throw new Error(
+            `Cannot serve the bucket '${bucket}' on cdn.customDomain: cdn.options sets its own aliases or viewerCertificate, ` +
+            `which the custom domain writes. Leave out one of them.`
+        )
+    }
+    const custom = cdn.customDomain && customDomainCertificate(bucket, cdn.customDomain.name, tags)
+
+    const distribution = new aws.cloudfront.Distribution(`${bucket}-cdn`, {
         enabled: true,
         origins: [{ originId: 'bucket', domainName: awsS3Bucket.bucketRegionalDomainName, originAccessControlId: originAccess.id }],
         defaultCacheBehavior: {
@@ -188,15 +239,67 @@ const createDistribution = (
             viewerProtocolPolicy: 'redirect-to-https',
             allowedMethods: ['GET', 'HEAD'],
             cachedMethods: ['GET', 'HEAD'],
-            cachePolicyId: CACHING_OPTIMIZED,
+            // A behavior keys its cache by a cache policy or by forwardedValues, never both.
+            ...(!('forwardedValues' in given) && { cachePolicyId: CACHING_OPTIMIZED }),
             compress: true,
+            ...(cdn.cors && { responseHeadersPolicyId: corsPolicy(bucket, cdn.cors).id }),
+            ...given,
         },
         restrictions: { geoRestriction: { restrictionType: 'none' } },
-        viewerCertificate: { cloudfrontDefaultCertificate: true },
+        viewerCertificate: custom
+            ? { acmCertificateArn: custom.certificateArn, sslSupportMethod: 'sni-only', minimumProtocolVersion: 'TLSv1.2_2021' }
+            : { cloudfrontDefaultCertificate: true },
+        ...(custom && { aliases: [custom.name] }),
         tags,
-        ...cdn.options,
+        ...options,
     })
+
+    // Read from the distribution, so functions learn the name once the distribution answers on it.
+    return custom
+        ? { distribution, domain: distribution.aliases.apply(aliases => aliases![0]), validationRecords: custom.validationRecords }
+        : { distribution, domain: distribution.domainName }
 }
+
+/**
+ * CloudFront takes certificates from us-east-1 only. A resource's own region keeps the stack's provider, so its
+ * identity too. The validation waits on the DNS record, so the record is printed as soon as ACM issues it.
+ */
+const customDomainCertificate = (bucket: string, name: string, tags?: pulumi.Input<{ [key: string]: pulumi.Input<string> }>) => {
+    const region = 'us-east-1'
+    const certificate = new aws.acm.Certificate(`${bucket}-cdn`, { domainName: name, validationMethod: 'DNS', region, tags })
+    const validationRecords = certificate.domainValidationOptions.apply(options => options.map(option => ({
+        name: option.resourceRecordName, type: option.resourceRecordType, value: option.resourceRecordValue,
+    })))
+    validationRecords.apply(records => records.forEach(record => pulumi.log.info(
+        `To validate the certificate of ${name}, add the DNS record ${record.type} ${record.name} -> ${record.value}. ` +
+        `The deploy waits for it. Then point ${name} at the distribution's CloudFront domain: a new distribution has one once this deploy finishes.`,
+        certificate,
+    )))
+    const validation = new aws.acm.CertificateValidation(`${bucket}-cdn`, { certificateArn: certificate.arn, region })
+
+    return { name, certificateArn: validation.certificateArn, validationRecords }
+}
+
+/** A field set to undefined is left out, so it keeps lambada's value instead of erasing it. */
+const definedFields = <T extends object>(fields: T): Partial<T> =>
+    Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as Partial<T>
+
+/**
+ * AWS's managed CORS policies leave out Access-Control-Allow-Headers, and CloudFront then adds no CORS
+ * header to a request carrying a header such as `priority` or `Cache-Control`, which browsers send.
+ * A custom header can't carry it instead: CloudFront refuses a CORS header name there.
+ */
+const corsPolicy = (bucket: string, cors: BucketCdnCors) =>
+    new aws.cloudfront.ResponseHeadersPolicy(`${bucket}-cdn-cors`, {
+        name: `${bucket}-cdn-cors`,
+        corsConfig: {
+            accessControlAllowOrigins: { items: cors.origins },
+            accessControlAllowHeaders: { items: ['*'] },
+            accessControlAllowMethods: { items: ['GET', 'HEAD'] },
+            accessControlAllowCredentials: false,
+            originOverride: true,
+        },
+    })
 
 function findBucket(name: string, environment: string): aws.s3.Bucket {
     const bucket = bucketName(name, environment)
